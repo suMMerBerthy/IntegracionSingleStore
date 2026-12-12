@@ -12,7 +12,7 @@ Falta la primera ejecución del CD desde GitHub.
 |---|---|
 | Generador reproducible del CSV + `_resumen.json` | Fase 2: SILVER, GOLD, 12 reglas de rechazo, calidad |
 | DDL versionado de CONTROL y BRONZE con checksum | Fase 3: Dagster, Streamlit, vistas `VIW_*` |
-| Ingesta BRONZE en chunks paralelos (20 000 × 4 hilos), idempotente | Prueba de 1 millón en Helios |
+| Ingesta BRONZE en chunks paralelos (20 000 × 4 hilos), idempotente | Fase 2 sobre el millón ya cargado |
 | Conexión TLS verificada y sesión UTC | Separar DEV/PROD (el plan gratuito trae una sola base) |
 | GitHub Actions: `ci.yml` y `cd.yml` (dev → prod con aprobación) | |
 
