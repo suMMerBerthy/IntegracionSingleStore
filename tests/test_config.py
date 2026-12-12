@@ -63,3 +63,11 @@ def test_variables_vacias_usan_valor_por_defecto():
     config = desde_entorno({**BASE, **vacias})
     assert (config.puerto, config.prefijo, config.entorno) == (3306, "MATRICULA", "DEV")
     assert config.ssl_ca is None
+
+
+def test_modo_base_unica_para_plan_gratuito():
+    config = desde_entorno({**BASE, "SINGLESTORE_DATABASE": "db_ejemplo_123"})
+    assert config.modo_base_unica
+    assert set(config.bases().values()) == {"db_ejemplo_123"}
+    with pytest.raises(ErrorConfiguracion):
+        desde_entorno({**BASE, "SINGLESTORE_DATABASE": "db`; DROP"})

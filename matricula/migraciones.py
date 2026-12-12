@@ -111,21 +111,22 @@ def dividir_sentencias(sql: str) -> list[str]:
 
 def _ddl_registro(base_control: str) -> str:
     return f"""
-        CREATE ROWSTORE REFERENCE TABLE IF NOT EXISTS `{base_control}`.CTL_MIGRACION (
+        CREATE TABLE IF NOT EXISTS `{base_control}`.CTL_MIGRACION (
             COD_VERSION VARCHAR(10) NOT NULL,
             NOM_ARCHIVO VARCHAR(255) NOT NULL,
             COD_CHECKSUM CHAR(64) NOT NULL,
             COD_USU_MODIF VARCHAR(255) NOT NULL,
             FEC_APLICACION DATETIME(6) NOT NULL,
-            PRIMARY KEY (COD_VERSION)
+            PRIMARY KEY (COD_VERSION),
+            SHARD KEY (COD_VERSION)
         )"""
 
 
 def asegurar_bases(conexion, config: Config, crear: bool) -> None:
     """Comprueba que existan las cuatro bases del entorno; las crea solo si `crear` (admin)."""
-    bases = list(config.bases().values())
+    bases = sorted(set(config.bases().values()))
     with conexion.cursor() as cur:
-        if crear:
+        if crear and not config.modo_base_unica:
             for base in bases:
                 cur.execute(f"CREATE DATABASE IF NOT EXISTS `{base}`")
         cur.execute("SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA")

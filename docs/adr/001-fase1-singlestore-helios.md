@@ -1,6 +1,6 @@
 # ADR 001 · Decisiones físicas de la Fase 1 en SingleStore Helios
 
-- Estado: aceptada para Fase 1; **pendiente de verificación en una cuenta Helios real**.
+- Estado: aceptada; **verificada el 2026-12-12 en Helios plan gratuito (shared tier, SingleStore 10.10)**.
 - Fecha: 2026-12-12.
 
 ## Contexto
@@ -15,14 +15,20 @@ ingesta de 10 mil filas, más CI/CD con GitHub. Varias capacidades del motor deb
    checksum SHA-256 registrado en `CONTROL.CTL_MIGRACION`. Una migración aplicada no se edita.
    El DDL no es transaccional: toda sentencia es idempotente (`IF NOT EXISTS`,
    `ON DUPLICATE KEY UPDATE`). dbt y Terraform no se usan en Fase 1.
-3. **Tipos de tabla**: `CTL_EJECUCION`, `CTL_PROCESO` y `CTL_MIGRACION` como *rowstore
-   reference* (permiten PK y UK sin shard key). Resto de CONTROL como rowstore con shard key
-   igual a la PK. `BRONZE.STG_MATRICULA_CRUDA` columnstore con PK = shard key
-   `(NOM_ARCHIVO, NUM_FILA)` y sort key `(CLV_EJECUCION, NUM_FILA)`.
+3. **Tipos de tabla**: todas columnstore distribuidas con PK = shard key (único tipo que acepta
+   el plan gratuito; también válido en planes de pago). Las UK secundarias
+   (`UKY_EJECUCION_COD_EJECUCION`, `UKY_PROCESO_COD_PROCESO`) no pueden declararse porque no
+   contienen la shard key: se garantizan en la aplicación y en las pruebas.
+   `BRONZE.STG_MATRICULA_CRUDA`: PK = shard key `(NOM_ARCHIVO, NUM_FILA)`, sort key
+   `(CLV_EJECUCION, NUM_FILA)`.
 4. **Nombres de restricciones**: en SingleStore la PK siempre se llama `PRIMARY`; los nombres
    `PKY_*` quedan como comentario en el DDL. Las UK sí llevan su nombre `UKY_*`. FK lógicas.
-5. **Fila INICIAL (clave 0)**: se inserta con `NO_AUTO_VALUE_ON_ZERO` en la sesión y la CLI
-   verifica después que la clave sea 0; si no lo es, el despliegue falla (no se asume éxito).
+5. **Fila INICIAL (clave 0) — asignación explícita alternativa**: `CLV_EJECUCION` no usa
+   `AUTO_INCREMENT` porque en tablas distribuidas insertar 0 genera un valor nuevo
+   (observado: 2251799813685249) y `NO_AUTO_VALUE_ON_ZERO` no se aplica. La fila `INICIAL` se
+   inserta con 0 y cada corrida usa `MAX(CLV_EJECUCION) + 1`; un choque concurrente lo detecta
+   la PK y se reintenta. La CLI verifica la clave 0 tras cada `--ddl`. `AUD_BITACORA`,
+   `CTL_CALIDAD` y `CTL_RECHAZO` sí usan `AUTO_INCREMENT` (valores únicos, no consecutivos).
 6. **Herramienta de `carga_lote`**: `PYTHON` (antes `SNOWFLAKE`/`copy_into`).
 7. **Identidad de archivo**: `NOM_ARCHIVO = <nombre>@<sha256[:16]>`, de modo que reintentar el
    mismo archivo reutiliza la identidad y no duplica filas. El UUID de corrida, el SHA-256
@@ -34,7 +40,20 @@ ingesta de 10 mil filas, más CI/CD con GitHub. Varias capacidades del motor deb
 9. **Seed `lkp_carrera.csv`**: no venía en el paquete del docente; se creó un catálogo sintético
    de 33 carreras en 13 facultades, en mayúsculas sin tildes ni `ñ`.
 
-## Pendiente de comprobar en Helios
-`CREATE ROWSTORE REFERENCE TABLE`, `AUTO_INCREMENT` en tablas reference, `NO_AUTO_VALUE_ON_ZERO`,
-`CONCAT_WS` en `SET sql_mode`, PK en columnstore, sintaxis de `GRANT` por base, y si el
-certificado del endpoint valida con `certifi` y hostname.
+10. **Plan gratuito con una sola base**: si se define `SINGLESTORE_DATABASE`, las cuatro capas
+    usan esa base (los nombres de tabla no se repiten entre capas). No hay aislamiento DEV/PROD:
+    en este modo solo se configura el environment `dev`.
+11. **Zona horaria**: SingleStore acepta `SET time_zone` pero lo ignora (`@@session.time_zone`
+    queda en `SYSTEM`). Se verifica el efecto real: `NOW()` = `UTC_TIMESTAMP()` (sistema en UTC).
+
+## Verificado en Helios (shared tier, 2026-12-12)
+TLS 1.3 con certificado y hostname validados usando `certifi`; migraciones V001 y V002
+aplicadas y reaplicadas sin cambios; carga de 10 000 registros (10 093 líneas, 6 vacías) en
+~6 s; reintento con 0 insertadas y 10 093 existentes; CONTROL con corridas 0, 1 y 2.
+
+## Rechazado por el plan gratuito
+`CREATE ROWSTORE TABLE`, `CREATE REFERENCE TABLE`, `UNIQUE KEY` sin la shard key y
+`CREATE DATABASE` (no probado: la cuenta trae una sola base).
+
+## Pendiente de comprobar en un plan de pago
+Cuatro bases por entorno, `CREATE DATABASE` con `--crear-bases` y sintaxis de `GRANT` por base.

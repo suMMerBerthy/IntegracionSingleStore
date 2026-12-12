@@ -4,15 +4,16 @@ Pipeline medallion de matrícula universitaria **sintética** sobre SingleStore 
 Especificación del docente en [`docs/`](docs/README.md); instrucciones para agentes en
 [`AGENTS.md`](AGENTS.md); decisiones físicas en [`docs/adr/001`](docs/adr/001-fase1-singlestore-helios.md).
 
-**Estado: Fase 1 + CI/CD implementada y probada en local (sin red). Ningún paso remoto
-ejecutado todavía:** falta un workspace Helios y configurar GitHub.
+**Estado: Fase 1 + CI/CD implementada.** Probada contra SingleStore Helios (plan gratuito)
+el 2026-12-12: conexión TLS, migraciones, carga de 10 mil registros y reintento sin duplicar.
+Falta la primera ejecución del CD desde GitHub.
 
 | Incluido (Fase 1 + CI/CD) | Pendiente |
 |---|---|
 | Generador reproducible del CSV + `_resumen.json` | Fase 2: SILVER, GOLD, 12 reglas de rechazo, calidad |
 | DDL versionado de CONTROL y BRONZE con checksum | Fase 3: Dagster, Streamlit, vistas `VIW_*` |
 | Ingesta BRONZE por lotes de 1000, idempotente | Prueba de 1 millón en Helios |
-| Conexión TLS verificada y sesión UTC | Verificar capacidades listadas en el ADR 001 |
+| Conexión TLS verificada y sesión UTC | Separar DEV/PROD (el plan gratuito trae una sola base) |
 | GitHub Actions: `ci.yml` y `cd.yml` (dev → prod con aprobación) | |
 
 ## Estructura
@@ -44,6 +45,11 @@ uv run python -m ingesta.cargar_bronze --archivo data/landing/matricula.csv
 ```
 Reintentar la misma carga no duplica filas (`insertadas: 0`, `existentes: N`).
 
+## Plan gratuito de Helios (shared tier)
+Trae **una sola base**, usa el puerto **3333** y solo admite tablas columnstore. Define
+`SINGLESTORE_DATABASE=<tu_base>` y las cuatro capas se guardan ahí; no ejecutes
+`--crear-bases`. Detalles y limitaciones en el ADR 001.
+
 ## Configurar la integración (paso a paso)
 Sigue [`docs/INTEGRACION_GITHUB_SINGLESTORE.md`](docs/INTEGRACION_GITHUB_SINGLESTORE.md).
 
@@ -65,8 +71,9 @@ Sigue [`docs/INTEGRACION_GITHUB_SINGLESTORE.md`](docs/INTEGRACION_GITHUB_SINGLES
    un runner propio con IP fija, o abrir temporalmente y documentarlo como excepción.
 4. **GitHub → Settings → Environments**: crea `dev` y `prod`. En `prod`, exige revisores y
    limita el despliegue a `main`. En cada environment crea:
-   - *Variables*: `SINGLESTORE_HOST`, `SINGLESTORE_PORT` (3306), `SINGLESTORE_USER`,
-     `SINGLESTORE_DATABASE_PREFIX` (`MATRICULA`), `SINGLESTORE_SSL_MODE` (`VERIFY_IDENTITY`).
+   - *Variables*: `SINGLESTORE_HOST`, `SINGLESTORE_PORT` (3306; 3333 en plan gratuito),
+     `SINGLESTORE_USER`, `SINGLESTORE_DATABASE_PREFIX` (`MATRICULA`), `SINGLESTORE_SSL_MODE`
+     (`VERIFY_IDENTITY`) y, solo en plan gratuito, `SINGLESTORE_DATABASE`.
    - *Secrets*: `SINGLESTORE_PASSWORD` y, si hace falta, `SINGLESTORE_SSL_CA` (PEM).
 5. **Proteger `main`**: exige PR y que pase el check `ruff + pytest`.
 6. **Primera ejecución**: en *Actions → CD → Run workflow*, elige `entorno: dev` y marca

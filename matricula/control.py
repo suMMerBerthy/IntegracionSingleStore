@@ -34,21 +34,45 @@ def _estado_valido(estado: str) -> str:
     return estado
 
 
-def iniciar_ejecucion(conexion, config: Config, cod_ejecucion: str) -> int:
+def iniciar_ejecucion(conexion, config: Config, cod_ejecucion: str, intentos: int = 5) -> int:
+    """Registra la corrida con CLV_EJECUCION = MAX + 1 (0 queda reservado para INICIAL).
+
+    Si dos corridas concurrentes calculan la misma clave, la PK rechaza la segunda y se
+    reintenta. COD_EJECUCION es un UUID; su unicidad se comprueba antes de insertar.
+    """
+    import pymysql
+
     control = config.base("CONTROL")
     with conexion.cursor() as cur:
         cur.execute(
-            f"INSERT INTO `{control}`.CTL_EJECUCION "
-            "(COD_EJECUCION, COD_PIPELINE, COD_ESTADO, FEC_INICIO) VALUES (%s, %s, %s, %s)",
-            (cod_ejecucion, COD_PIPELINE, "INICIADO", ahora_utc()),
-        )
-        cur.execute(
-            f"SELECT CLV_EJECUCION FROM `{control}`.CTL_EJECUCION WHERE COD_EJECUCION = %s",
+            f"SELECT COUNT(*) FROM `{control}`.CTL_EJECUCION WHERE COD_EJECUCION = %s",
             (cod_ejecucion,),
         )
-        clv = int(cur.fetchone()[0])
-    conexion.commit()
-    return clv
+        if cur.fetchone()[0]:
+            raise ValueError("COD_EJECUCION repetido")
+    for intento in range(intentos):
+        try:
+            with conexion.cursor() as cur:
+                cur.execute(
+                    f"INSERT INTO `{control}`.CTL_EJECUCION "
+                    "(CLV_EJECUCION, COD_EJECUCION, COD_PIPELINE, COD_ESTADO, FEC_INICIO) "
+                    "SELECT COALESCE(MAX(CLV_EJECUCION), 0) + 1, %s, %s, %s, %s "
+                    f"FROM `{control}`.CTL_EJECUCION",
+                    (cod_ejecucion, COD_PIPELINE, "INICIADO", ahora_utc()),
+                )
+                cur.execute(
+                    f"SELECT CLV_EJECUCION FROM `{control}`.CTL_EJECUCION "
+                    "WHERE COD_EJECUCION = %s",
+                    (cod_ejecucion,),
+                )
+                clv = int(cur.fetchone()[0])
+            conexion.commit()
+            return clv
+        except pymysql.err.IntegrityError:
+            conexion.rollback()
+            if intento == intentos - 1:
+                raise
+    raise RuntimeError("No se pudo asignar CLV_EJECUCION")
 
 
 def finalizar_ejecucion(conexion, config: Config, clv_ejecucion: int, estado: str,

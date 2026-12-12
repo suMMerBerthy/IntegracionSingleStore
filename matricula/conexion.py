@@ -38,7 +38,7 @@ def conectar(config: Config, base: str | None = None) -> pymysql.connections.Con
         port=config.puerto,
         user=config.usuario,
         password=config.contrasena,
-        database=base,
+        database=base or config.base_unica,
         charset="utf8mb4",
         autocommit=False,
         connect_timeout=15,
@@ -52,21 +52,31 @@ def conectar(config: Config, base: str | None = None) -> pymysql.connections.Con
 
 
 def probar_conexion(config: Config) -> dict[str, str]:
-    """Ejecuta SELECT VERSION() y confirma la zona horaria UTC y el cifrado de la sesión."""
+    """SELECT VERSION() y verificación de UTC y cifrado de la sesión.
+
+    SingleStore acepta `SET time_zone` pero lo ignora (@@session.time_zone queda en SYSTEM);
+    por eso se verifica el efecto real: NOW() debe coincidir con UTC_TIMESTAMP().
+    """
     conexion = conectar(config)
     try:
         with conexion.cursor() as cur:
-            cur.execute("SELECT VERSION(), @@session.time_zone, CURRENT_USER()")
-            version, zona, usuario = cur.fetchone()
+            cur.execute(
+                "SELECT VERSION(), @@memsql_version, @@system_time_zone, "
+                "TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()), CURRENT_USER(), DATABASE()"
+            )
+            version, version_motor, zona, desfase, usuario, base = cur.fetchone()
             cur.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
             fila = cur.fetchone()
         cifrado = fila[1] if fila else ""
-        if zona != "+00:00":
-            raise RuntimeError(f"La sesión no quedó en UTC (time_zone={zona})")
+        if int(desfase) != 0:
+            raise RuntimeError(f"NOW() no está en UTC (desfase {desfase} s, zona {zona})")
         return {
-            "version": str(version),
-            "time_zone": str(zona),
+            "version_mysql": str(version),
+            "version_singlestore": str(version_motor),
+            "zona_sistema": str(zona),
+            "now_es_utc": "si",
             "usuario": str(usuario),
+            "base_por_defecto": str(base),
             "ssl_cipher": str(cifrado) or "no reportado por el servidor",
         }
     finally:

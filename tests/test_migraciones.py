@@ -44,7 +44,11 @@ def test_migraciones_del_repositorio():
             assert "TRUNCATE" not in sentencia.upper()
             assert "DROP " not in sentencia.upper()
             primera = sentencia.split()[0].upper()
-            assert primera in {"CREATE", "INSERT", "SET"}
+            assert primera in {"CREATE", "INSERT"}
+            # plan gratuito (shared tier): solo tablas columnstore distribuidas
+            assert "ROWSTORE" not in sentencia.upper()
+            assert "REFERENCE" not in sentencia.upper()
+            assert "UNIQUE KEY" not in sentencia.upper()
             if primera == "CREATE":
                 assert "IF NOT EXISTS" in sentencia.upper()
             if primera == "INSERT":
@@ -61,3 +65,10 @@ def test_catalogo_tiene_17_pasos():
 def test_checksum_estable():
     a, b = listar(), listar()
     assert [m.checksum for m in a] == [m.checksum for m in b]
+
+
+def test_cod_proceso_unico_en_catalogo():
+    import re
+    texto = next(m.texto for m in listar() if m.nombre == "V001__control.sql")
+    codigos = re.findall(r"^\s*\(\d+, '([a-z_]+)'", texto, flags=re.MULTILINE)
+    assert len(codigos) == 17 and len(set(codigos)) == 17

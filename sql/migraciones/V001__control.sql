@@ -1,13 +1,17 @@
 -- =====================================================================================
 -- V001 · Capa CONTROL (docs/diccionario_datos.md, sección CONTROL)
--- Tablas pequeñas: ROWSTORE. Catálogos con varias claves únicas: REFERENCE (sin shard key).
+-- Compatible con el plan gratuito (shared tier) de Helios, que solo admite tablas columnstore
+-- distribuidas y exige que toda clave única contenga la shard key (ver ADR 001, decisión 10):
+-- PK = shard key; las UK secundarias (UKY_*) se garantizan desde la aplicación y las pruebas.
 -- Los nombres PKY_* son documentales: en SingleStore la PK siempre se llama PRIMARY.
 -- FK lógicas (no DDL), verificadas por pruebas. Vistas VIW_* se crean en Fase 3.
 -- =====================================================================================
 
--- PKY_EJECUCION (CLV_EJECUCION) · UKY_EJECUCION_COD_EJECUCION (COD_EJECUCION)
-CREATE ROWSTORE REFERENCE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_EJECUCION (
-    CLV_EJECUCION     BIGINT       NOT NULL AUTO_INCREMENT,
+-- PKY_EJECUCION (CLV_EJECUCION) · UKY_EJECUCION_COD_EJECUCION (COD_EJECUCION, por aplicación)
+-- CLV_EJECUCION se asigna como MAX + 1 con reintento ante choque de PK (no AUTO_INCREMENT:
+-- en tablas distribuidas no permite reservar la clave 0 ni da valores consecutivos).
+CREATE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_EJECUCION (
+    CLV_EJECUCION     BIGINT       NOT NULL,
     COD_EJECUCION     VARCHAR(64)  NOT NULL,
     COD_PIPELINE      VARCHAR(30)  NOT NULL,
     COD_ESTADO        VARCHAR(20)  NOT NULL,
@@ -19,23 +23,21 @@ CREATE ROWSTORE REFERENCE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_EJECUCION (
     CNT_RECHAZADAS    BIGINT       NULL,
     CNT_CONCILIADAS   BIGINT       NULL,
     PRIMARY KEY (CLV_EJECUCION),
-    UNIQUE KEY UKY_EJECUCION_COD_EJECUCION (COD_EJECUCION)
+    SHARD KEY (CLV_EJECUCION),
+    KEY (COD_EJECUCION)
 );
 
 -- Fila INICIAL con clave 0 (lo construido fuera de Dagster, p. ej. el CD).
--- NO_AUTO_VALUE_ON_ZERO evita que 0 se interprete como "generar". La CLI verifica luego
--- que la fila quedó con clave 0 (ver docs/adr/001-fase1-singlestore-helios.md).
-SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'NO_AUTO_VALUE_ON_ZERO');
 
 INSERT INTO `{{CONTROL}}`.CTL_EJECUCION
     (CLV_EJECUCION, COD_EJECUCION, COD_PIPELINE, COD_ESTADO, FEC_INICIO, FEC_FIN)
 VALUES
     (0, 'INICIAL', 'matricula_medallion', 'EXITOSO', NOW(6), NOW(6))
-ON DUPLICATE KEY UPDATE COD_PIPELINE = COD_PIPELINE;
+ON DUPLICATE KEY UPDATE COD_PIPELINE = VALUES(COD_PIPELINE);
 
--- PKY_PROCESO (CLV_PROCESO) · UKY_PROCESO_COD_PROCESO (COD_PROCESO)
+-- PKY_PROCESO (CLV_PROCESO) · UKY_PROCESO_COD_PROCESO (COD_PROCESO, verificada por pruebas)
 -- FKY_01_PROCESO_PROCESO (padre) y FKY_02_PROCESO_PROCESO (previo): lógicas.
-CREATE ROWSTORE REFERENCE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_PROCESO (
+CREATE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_PROCESO (
     CLV_PROCESO         BIGINT        NOT NULL,
     COD_PROCESO         VARCHAR(60)   NOT NULL,
     DES_PROCESO         VARCHAR(200)  NOT NULL,
@@ -47,7 +49,7 @@ CREATE ROWSTORE REFERENCE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_PROCESO (
     IND_ACTIVO          CHAR(1)       NOT NULL,
     FEC_CARGA           DATETIME(6)   NOT NULL,
     PRIMARY KEY (CLV_PROCESO),
-    UNIQUE KEY UKY_PROCESO_COD_PROCESO (COD_PROCESO)
+    SHARD KEY (CLV_PROCESO)
 );
 
 -- Catálogo de 17 pasos (16 del job + carga_cli). copy_into renombrado a carga_lote.
@@ -84,7 +86,7 @@ ON DUPLICATE KEY UPDATE
 
 -- PKY_EJECUCION_PROCESO (CLV_EJECUCION, CLV_PROCESO)
 -- FKY_01_EJEC_PROCESO_EJECUCION, FKY_02_EJEC_PROCESO_PROCESO: lógicas.
-CREATE ROWSTORE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_EJECUCION_PROCESO (
+CREATE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_EJECUCION_PROCESO (
     CLV_EJECUCION    BIGINT         NOT NULL,
     CLV_PROCESO      BIGINT         NOT NULL,
     COD_ESTADO       VARCHAR(20)    NOT NULL,
@@ -98,7 +100,7 @@ CREATE ROWSTORE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_EJECUCION_PROCESO (
 );
 
 -- PKY_BITACORA (CLV_BITACORA) · FKY_BITACORA_EJECUCION: lógica.
-CREATE ROWSTORE TABLE IF NOT EXISTS `{{CONTROL}}`.AUD_BITACORA (
+CREATE TABLE IF NOT EXISTS `{{CONTROL}}`.AUD_BITACORA (
     CLV_BITACORA     BIGINT         NOT NULL AUTO_INCREMENT,
     CLV_EJECUCION    BIGINT         NOT NULL,
     COD_CAPA         VARCHAR(20)    NOT NULL,
@@ -114,7 +116,7 @@ CREATE ROWSTORE TABLE IF NOT EXISTS `{{CONTROL}}`.AUD_BITACORA (
 );
 
 -- PKY_CALIDAD (CLV_CALIDAD) · FKY_CALIDAD_EJECUCION: lógica. Se usa desde la Fase 2.
-CREATE ROWSTORE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_CALIDAD (
+CREATE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_CALIDAD (
     CLV_CALIDAD         BIGINT        NOT NULL AUTO_INCREMENT,
     CLV_EJECUCION       BIGINT        NOT NULL,
     NOM_MODELO          VARCHAR(100)  NOT NULL,
@@ -128,7 +130,7 @@ CREATE ROWSTORE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_CALIDAD (
 );
 
 -- PKY_RECHAZO (CLV_RECHAZO) · FKY_RECHAZO_EJECUCION: lógica. Se usa desde la Fase 2.
-CREATE ROWSTORE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_RECHAZO (
+CREATE TABLE IF NOT EXISTS `{{CONTROL}}`.CTL_RECHAZO (
     CLV_RECHAZO         BIGINT       NOT NULL AUTO_INCREMENT,
     CLV_EJECUCION       BIGINT       NOT NULL,
     COD_MOTIVO_RECHAZO  VARCHAR(30)  NOT NULL,
