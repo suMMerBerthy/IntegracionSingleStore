@@ -46,10 +46,21 @@ ingesta de 10 mil filas, más CI/CD con GitHub. Varias capacidades del motor deb
 11. **Zona horaria**: SingleStore acepta `SET time_zone` pero lo ignora (`@@session.time_zone`
     queda en `SYSTEM`). Se verifica el efecto real: `NOW()` = `UTC_TIMESTAMP()` (sistema en UTC).
 
+12. **Carga en chunks paralelos** (a pedido del docente; reemplaza los lotes de 1000 de la
+    especificación): chunks de 20 000 filas como INSERT multi-fila parametrizado (máx. 8 MB por
+    sentencia), una transacción por chunk, 4 conexiones en paralelo y lectura en streaming con
+    máximo 8 chunks en memoria. Si el archivo no tiene filas previas no se consulta nada por
+    chunk; en un reintento se compara `SHA2(DES_CONTENIDO, 256)` por PK en lugar de descargar
+    el texto. Configurable con `--tam-chunk` y `--hilos`.
+
 ## Verificado en Helios (shared tier, 2026-12-12)
 TLS 1.3 con certificado y hostname validados usando `certifi`; migraciones V001 y V002
 aplicadas y reaplicadas sin cambios; carga de 10 000 registros (10 093 líneas, 6 vacías) en
 ~6 s; reintento con 0 insertadas y 10 093 existentes; CONTROL con corridas 0, 1 y 2.
+Millón (semilla 42, 1 010 878 líneas, 159 MB): con lotes secuenciales de 1000 la corrida 3
+subió 745 000 líneas en ~4 min y se interrumpió a mano (registrada FALLIDO). Con chunks
+paralelos la corrida 4 verificó esas 745 000 por hash e insertó las 265 878 restantes en
+24,6 s (~41 000 líneas/s); total en BRONZE 1 010 878, igual a `_resumen.json`.
 
 ## Rechazado por el plan gratuito
 `CREATE ROWSTORE TABLE`, `CREATE REFERENCE TABLE`, `UNIQUE KEY` sin la shard key y

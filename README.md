@@ -12,7 +12,7 @@ Falta la primera ejecución del CD desde GitHub.
 |---|---|
 | Generador reproducible del CSV + `_resumen.json` | Fase 2: SILVER, GOLD, 12 reglas de rechazo, calidad |
 | DDL versionado de CONTROL y BRONZE con checksum | Fase 3: Dagster, Streamlit, vistas `VIW_*` |
-| Ingesta BRONZE por lotes de 1000, idempotente | Prueba de 1 millón en Helios |
+| Ingesta BRONZE en chunks paralelos (20 000 × 4 hilos), idempotente | Prueba de 1 millón en Helios |
 | Conexión TLS verificada y sesión UTC | Separar DEV/PROD (el plan gratuito trae una sola base) |
 | GitHub Actions: `ci.yml` y `cd.yml` (dev → prod con aprobación) | |
 
@@ -43,7 +43,8 @@ uv run python -m ingesta.cargar_bronze --ddl --crear-bases   # solo la 1.ª vez,
 uv run python -m ingesta.cargar_bronze --ddl                 # usuario del pipeline
 uv run python -m ingesta.cargar_bronze --archivo data/landing/matricula.csv
 ```
-Reintentar la misma carga no duplica filas (`insertadas: 0`, `existentes: N`).
+Reintentar la misma carga no duplica filas (`insertadas: 0`, `existentes: N`). Ajustes:
+`--tam-chunk 20000 --hilos 4` (por defecto). Un millón de registros carga en menos de un minuto.
 
 ## Plan gratuito de Helios (shared tier)
 Trae **una sola base**, usa el puerto **3333** y solo admite tablas columnstore. Define
