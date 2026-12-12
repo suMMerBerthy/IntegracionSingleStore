@@ -41,8 +41,13 @@ def test_migraciones_del_repositorio():
         sql = renderizar(m.texto, CONFIG.bases())
         assert "{{" not in sql
         for sentencia in dividir_sentencias(sql):
-            assert "TRUNCATE" not in sentencia.upper()
-            assert "DROP " not in sentencia.upper()
+            mayus = sentencia.upper()
+            assert "TRUNCATE" not in mayus
+            if "DROP " in mayus:  # solo se permite recrear vistas (no hay CREATE OR REPLACE)
+                assert mayus.startswith("DROP VIEW IF EXISTS")
+                continue
+            if mayus.startswith("CREATE VIEW"):
+                continue
             primera = sentencia.split()[0].upper()
             assert primera in {"CREATE", "INSERT"}
             # plan gratuito (shared tier): solo tablas columnstore distribuidas
