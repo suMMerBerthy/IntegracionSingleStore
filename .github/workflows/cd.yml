@@ -1,0 +1,155 @@
+# CD: prueba de conexión TLS + migraciones DDL en DEV y luego en PROD (con aprobación).
+# Nunca genera ni carga datos en PROD. En DEV la carga de 10 mil filas es opcional y manual.
+name: CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      entorno:
+        description: "Hasta qué entorno desplegar"
+        type: choice
+        options: [dev, prod]
+        default: dev
+      cargar_datos_dev:
+        description: "DEV: generar 10 mil registros (semilla 42) y cargarlos en BRONZE"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    uses: ./.github/workflows/ci.yml
+
+  dev:
+    name: Desplegar DEV
+    needs: pruebas
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency:
+      group: cd-dev
+      cancel-in-progress: false
+    env:
+      SINGLESTORE_ENTORNO: DEV
+      SINGLESTORE_HOST: ${{ vars.SINGLESTORE_HOST }}
+      SINGLESTORE_PORT: ${{ vars.SINGLESTORE_PORT }}
+      SINGLESTORE_USER: ${{ vars.SINGLESTORE_USER }}
+      SINGLESTORE_DATABASE_PREFIX: ${{ vars.SINGLESTORE_DATABASE_PREFIX }}
+      SINGLESTORE_SSL_MODE: ${{ vars.SINGLESTORE_SSL_MODE }}
+      SINGLESTORE_PASSWORD: ${{ secrets.SINGLESTORE_PASSWORD }}
+      SINGLESTORE_SSL_CA: ${{ secrets.SINGLESTORE_SSL_CA }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Verificar configuración del environment
+        id: cfg
+        run: |
+          if [ -z "$SINGLESTORE_HOST" ] || [ -z "$SINGLESTORE_USER" ] || [ -z "$SINGLESTORE_PASSWORD" ]; then
+            echo "::warning::Environment 'dev' sin SINGLESTORE_HOST/USER/PASSWORD: despliegue OMITIDO (no es un éxito de carga)."
+            echo "### DEV: OMITIDO — falta configurar el environment" >> "$GITHUB_STEP_SUMMARY"
+            echo "configurado=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configurado=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc  # v6.4.3
+        if: steps.cfg.outputs.configurado == 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias
+        if: steps.cfg.outputs.configurado == 'true'
+        run: uv sync --locked --no-dev
+
+      - name: Probar conexión (TLS verificado, UTC)
+        if: steps.cfg.outputs.configurado == 'true'
+        run: |
+          uv run python -m ingesta.cargar_bronze --probar-conexion | tee conexion.json
+          { echo "### DEV: conexión"; echo '```json'; cat conexion.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Aplicar migraciones
+        if: steps.cfg.outputs.configurado == 'true'
+        run: |
+          uv run python -m ingesta.cargar_bronze --ddl | tee ddl.json
+          { echo "### DEV: migraciones"; echo '```json'; cat ddl.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Generar y cargar 10 mil registros en BRONZE
+        if: steps.cfg.outputs.configurado == 'true' && github.event_name == 'workflow_dispatch' && inputs.cargar_datos_dev
+        run: |
+          uv run python -m generador.generar_matricula --filas 10000 --semilla 42 > /dev/null
+          uv run python -m ingesta.cargar_bronze --archivo data/landing/matricula.csv | tee carga.json
+          { echo "### DEV: carga BRONZE"; echo '```json'; cat carga.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar evidencia (sin CSV ni secretos)
+        if: always() && steps.cfg.outputs.configurado == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: evidencia-dev-${{ github.sha }}
+          path: |
+            conexion.json
+            ddl.json
+            carga.json
+            data/landing/_resumen.json
+            data/manifiestos/*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  prod:
+    name: Desplegar PROD
+    needs: dev
+    if: github.event_name == 'push' || inputs.entorno == 'prod'
+    runs-on: ubuntu-latest
+    environment: prod   # configurar aprobación obligatoria y rama main en Settings → Environments
+    concurrency:
+      group: cd-prod
+      cancel-in-progress: false
+    env:
+      SINGLESTORE_ENTORNO: PROD
+      SINGLESTORE_HOST: ${{ vars.SINGLESTORE_HOST }}
+      SINGLESTORE_PORT: ${{ vars.SINGLESTORE_PORT }}
+      SINGLESTORE_USER: ${{ vars.SINGLESTORE_USER }}
+      SINGLESTORE_DATABASE_PREFIX: ${{ vars.SINGLESTORE_DATABASE_PREFIX }}
+      SINGLESTORE_SSL_MODE: ${{ vars.SINGLESTORE_SSL_MODE }}
+      SINGLESTORE_PASSWORD: ${{ secrets.SINGLESTORE_PASSWORD }}
+      SINGLESTORE_SSL_CA: ${{ secrets.SINGLESTORE_SSL_CA }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Verificar configuración del environment
+        id: cfg
+        run: |
+          if [ -z "$SINGLESTORE_HOST" ] || [ -z "$SINGLESTORE_USER" ] || [ -z "$SINGLESTORE_PASSWORD" ]; then
+            echo "::warning::Environment 'prod' sin configurar: despliegue OMITIDO."
+            echo "### PROD: OMITIDO — falta configurar el environment" >> "$GITHUB_STEP_SUMMARY"
+            echo "configurado=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configurado=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc  # v6.4.3
+        if: steps.cfg.outputs.configurado == 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias
+        if: steps.cfg.outputs.configurado == 'true'
+        run: uv sync --locked --no-dev
+
+      - name: Probar conexión (TLS verificado, UTC)
+        if: steps.cfg.outputs.configurado == 'true'
+        run: |
+          uv run python -m ingesta.cargar_bronze --probar-conexion | tee conexion.json
+          { echo "### PROD: conexión"; echo '```json'; cat conexion.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Aplicar migraciones
+        if: steps.cfg.outputs.configurado == 'true'
+        run: |
+          uv run python -m ingesta.cargar_bronze --ddl | tee ddl.json
+          { echo "### PROD: migraciones"; echo '```json'; cat ddl.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
